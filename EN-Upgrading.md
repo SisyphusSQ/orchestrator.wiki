@@ -14,6 +14,7 @@ Current `main` can contain changes newer than the latest published release. Trea
 
 ## Major current breaks
 
+- Configuration files and `dump-config` now use one lowerCamel layered structure. There is no compatibility path for legacy flat fields; migrate configuration, scripts, and generators before startup.
 - Server mode is Raft-only. Remove `RaftEnabled`; configure a durable ID, data directory, bind, and advertise address.
 - `orchestrator server` replaces historical `http`/`continuous` entry points. `orchestrator admin` is local maintenance only.
 - The standalone `orch` HTTP client replaces the database-connected CLI, `-c` commands, and shell client.
@@ -25,11 +26,17 @@ Current `main` can contain changes newer than the latest published release. Trea
 
 ## Current change ledger
 
-### Canonical metadata schema
+### Layered configuration
 
-New empty metadata databases initialize from [`docs/schema/mysql.sql`](https://github.com/SisyphusSQ/orchestrator/blob/main/docs/schema/mysql.sql), using the common MySQL 5.7–8.0, TiDB, and OceanBase MySQL-mode subset and deriving SQLite structure from the same authority. New databases receive `canonical-v1`; existing databases continue the historical ordered patch stream and receive `legacy-v1`. The upgrade does not rebuild large existing tables, convert charsets, rename old indexes, or delete compatibility tables.
+Configuration is grouped by responsibility under `server`, `raft`, `metadata`, `topology`, `authentication`, `agents`, `observability`, and related sections, with lowerCamel nested keys. Legacy fields are not converted automatically: for example, migrate `RaftNodeID`, `BackendDB`, `MySQLTopologyUser`, and `ConsulAddress` to `raft.nodeID`, `metadata.type`, `topology.mysql.user`, and `consul.address`. Generate each environment's new configuration from the checked-in `conf/` samples, validate `dump-config` and startup with the matching binary, then roll it out. Rollback must restore both the old binary and its matching flat configuration.
 
-Back up every node's independent backend. Test the exact target product/version in an isolated empty database, then read back `orchestrator_schema_migrations`, `orchestrator_db_deployments`, managed table count, and representative reads/writes. Never import `mysql.sql` into a non-empty database. For rollback of a newly created canonical database, prefer restoring the pre-upgrade backup; older binaries do not understand the marker and may replay legacy patches.
+### Metadata schema with uniform auto-increment primary keys
+
+All 50 tables use the single auto-increment primary key `id`. Former business primary keys become unique indexes; existing auto-increment columns are renamed while retaining their values. Empty databases execute [`docs/schema/mysql.sql`](https://github.com/SisyphusSQ/orchestrator/blob/main/docs/schema/mysql.sql) and receive `canonical-v2` only after validation. Normal startup does not migrate `canonical-v1` or `legacy-v1` databases.
+
+This upgrade requires stopped writers. Stop all nodes and external writers, back up each independent metadata database and its matching Raft directory, then run `orchestrator admin migrate-metadata-id --config=/absolute/path/orchestrator.yaml` with the new binary. The migration validates each table, retains a pending marker on failure, and resumes from the actual structure. Read back primary keys, business uniqueness, historical IDs and linked records before starting the cluster. See the [schema migration guide](https://github.com/SisyphusSQ/orchestrator/blob/main/docs/schema/migration-guide.md) for engine boundaries and rollback.
+
+Never import `mysql.sql` into a non-empty database or run mixed binaries that expect different column names. Old Raft snapshots map historical ID column names on restore; new node-local surrogate IDs are excluded. Rollback requires the previous binary and matching metadata/Raft backups, not deleting a migration marker.
 
 ### Raft-only server
 
@@ -51,11 +58,26 @@ GORM handles stable backend DAO reads/writes for MySQL and SQLite while reusing 
 
 Prometheus/OpenTelemetry replaces Graphite and raw/aggregated Collection APIs. Remove all six retired fields listed in [Observability](https://github.com/SisyphusSQ/orchestrator/wiki/EN-Observability), scrape every node, and update dashboards and alert rules. This change adds no schema or Raft format migration.
 
-Zap text output is `time<TAB>[LEVEL]<TAB>[caller]<TAB>message`; update parsers. `EnableSyslog` or `AuditToSyslog` initialization failure now stops startup, and audit sink write failures are visible. Writes are synchronous rather than one goroutine per entry, so validate sink latency under representative load.
+Zap text output is `time<TAB>[LEVEL]<TAB>[caller]<TAB>message`; update parsers. `logging.syslog.enabled` or `audit.toSyslog` initialization failure now stops startup, and audit sink write failures are visible. Writes are synchronous rather than one goroutine per entry, so validate sink latency under representative load.
 
 ### Consul and ZooKeeper
 
 Built-in ZooKeeper publishing and `ZkAddress` are removed. Migrate consumers to Consul or an external recovery hook before upgrade. Consul now uses the official SDK, sends ACL tokens only in `X-Consul-Token`, verifies HTTPS by default, and fails startup on client/TLS construction errors. Configure trusted CAs, server name, and paired mTLS files before replacing a build that relied on skipped verification. Cross-datacenter writes may partially succeed and are not rolled back; timed-out writes are not replayed automatically. Consul settings require restart.
+
+## Deployment cutover checklist
+
+Use this sequence after completing the change-ledger-specific preparation above:
+
+1. Freeze configuration, binaries, service definitions, `orch`, dashboards/rules, and hook versions as one revisioned deployment set. Record checksums and the exact rollback set.
+2. Stop or fence every old discovery/recovery writer that could act on the same topology. Confirm one intended Raft cluster, stable member identities, and the expected node-local metadata backend for each node.
+3. Apply any required stopped-writer metadata migration exactly once per independent backend, then read back its schema marker and table invariants before starting application nodes.
+4. Start or replace one intended member at a time. For every node, read back process health, readiness, Raft identity, advertised address, membership, metadata connectivity, and logs before proceeding.
+5. Confirm a single Leader and quorum, then exercise discovery and representative read-only API/Web paths. Keep business mutations and automated recovery fenced until policy, authentication, proxy, metrics, and hook configuration are read back.
+6. Enable one controlled write path and verify the resulting metadata and Raft state. Enable discovery/recovery only after ownership is unambiguous; never overlap old and new recovery systems.
+7. Switch client/proxy traffic, verify leader-aware routing and real authentication/TLS, then check every node's metrics, traces, logs, dashboards, and alerts.
+8. Hold the rollback window until a representative topology operation, application read/write, and restart or failover rehearsal meet the declared acceptance criteria.
+
+Abort when identity, quorum, schema state, credentials, routing ownership, or write results are ambiguous. A client timeout is not proof of rollback: read back state before repeating a mutation. If the deployment change also includes a MySQL primary move, run it separately with the [planned switchover](https://github.com/SisyphusSQ/orchestrator/wiki/EN-Planned-Switchover) procedure.
 
 ## Rollout and rollback
 

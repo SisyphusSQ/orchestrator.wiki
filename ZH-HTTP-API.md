@@ -2,7 +2,7 @@
 
 [English](https://github.com/SisyphusSQ/orchestrator/wiki/EN-HTTP-API) · **中文** · [Wiki 首页](https://github.com/SisyphusSQ/orchestrator/wiki/Home)
 
-HTTP API 是 `orch` 与 Web 控制台共同使用的契约。默认基础路径是 `/api`；配置 `URLPrefix` 后需要在前面加上该前缀。
+HTTP API 是 `orch` 与 Web 控制台共同使用的契约。默认基础路径是 `/api`；配置 `server.urlPrefix` 后需要在前面加上该前缀。
 
 ## 响应契约
 
@@ -26,7 +26,7 @@ Content-Type: application/json
 {"id":"node-2","address":"node-2:10008","suffrage":"voter"}
 ```
 
-权威路由注册位于 [`internal/http/api.go`](https://github.com/SisyphusSQ/orchestrator/blob/main/internal/http/api.go)；[`tools/orch-cli/internal/cmd/catalog.json`](https://github.com/SisyphusSQ/orchestrator/blob/main/tools/orch-cli/internal/cmd/catalog.json) 记录了生成 `orch` 命令的当前映射。
+权威路由注册位于 [`internal/http/routes.go`](https://github.com/SisyphusSQ/orchestrator/blob/main/internal/http/routes.go)；[`tools/orch-cli/internal/cmd/catalog.json`](https://github.com/SisyphusSQ/orchestrator/blob/main/tools/orch-cli/internal/cmd/catalog.json) 记录了生成 `orch` 命令的当前映射。
 
 ## Transport 契约
 
